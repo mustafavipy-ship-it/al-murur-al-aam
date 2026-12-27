@@ -1,9 +1,12 @@
-name: Build Android App Bundle
+name: Build Android App for Public Download
 
 on:
   push:
     branches: ["main"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -26,43 +29,53 @@ jobs:
         working-directory: android-app
         run: npm ci
 
-      - name: Build release AAB
-        working-directory: android-app/android
-        run: ./gradlew bundleRelease
-
-      - name: Create upload key and sign AAB
-        env:
-          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      - name: Create and configure release keystore
+        shell: bash
         run: |
+          STORE_PASS="${{ secrets.ANDROID_STORE_PASSWORD }}"
           if [ -z "$STORE_PASS" ]; then
             STORE_PASS=$(openssl rand -base64 18)
           fi
-          KEY_PASS="$STORE_PASS"
+          printf '%s' "$STORE_PASS" > "$RUNNER_TEMP/store-password.txt"
           keytool -genkeypair -v \
             -keystore "$RUNNER_TEMP/al-murur-upload.jks" \
             -alias al-murur \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
+            -storepass "$STORE_PASS" -keypass "$STORE_PASS" \
             -dname "CN=Al Murur Al Aam, OU=Mobile, O=Mustafa, C=IQ"
-          cp android-app/android/app/build/outputs/bundle/release/app-release.aab \
-            android-app/android/app/build/outputs/bundle/release/app-release-signed.aab
-          jarsigner -verbose \
-            -keystore "$RUNNER_TEMP/al-murur-upload.jks" \
-            -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
-            android-app/android/app/build/outputs/bundle/release/app-release-signed.aab al-murur
-          cp "$RUNNER_TEMP/al-murur-upload.jks" al-murur-upload.jks
-          printf '%s\n' "$STORE_PASS" > upload-key-password.txt
+          echo "ANDROID_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=al-murur" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/al-murur-upload.jks" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: al-murur-upload-key
-          path: |
-            al-murur-upload.jks
-            upload-key-password.txt
-          if-no-files-found: error
+      - name: Build signed release APK and AAB
+        working-directory: android-app/android
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ env.ANDROID_KEYSTORE_FILE }}
+          ANDROID_STORE_PASSWORD: ${{ env.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease bundleRelease
 
       - uses: actions/upload-artifact@v4
         with:
           name: al-murur-al-aam-aab
-          path: android-app/android/app/build/outputs/bundle/release/app-release-signed.aab
+          path: android-app/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: al-murur-al-aam-apk
+          path: android-app/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Publish public release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.1
+          name: "المرور العام 1.0.1"
+          generate_release_notes: true
+          prerelease: false
+          files: |
+            android-app/android/app/build/outputs/apk/release/app-release.apk
+            android-app/android/app/build/outputs/bundle/release/app-release.aab

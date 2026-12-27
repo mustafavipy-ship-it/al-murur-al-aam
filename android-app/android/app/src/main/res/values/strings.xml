@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">المرور العام</string>
+    <string name="title_activity_main">المرور العام</string>
+    <string name="package_name">com.mustafavipy.almurur</string>
+    <string name="custom_url_scheme">com.mustafavipy.almurur</string>
+</resources>
